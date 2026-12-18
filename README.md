@@ -12,7 +12,6 @@ Note : The code is not fully optimized and has significant optimization issues, 
 - Chunk based grass buffers
 
 ## Examples
-<img width="744" height="616" alt="Github2" src="https://github.com/user-attachments/assets/ddd511f5-c41c-439b-b767-473cbf2bb42b" />
 <img width="744" height="616" alt="grass-readme" src="https://github.com/user-attachments/assets/39a7d361-932d-4fee-a155-f1232794739e" />
 
 
