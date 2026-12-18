@@ -1,0 +1,125 @@
+#pragma kernel CSMain
+
+struct ChunkData
+{
+    float2 origin;
+    float2 size;
+};
+
+struct Blade
+{
+    float3 position;
+    float height;
+    float2 facing;
+};
+
+StructuredBuffer<ChunkData> _Chunks;
+RWStructuredBuffer<Blade> _Blades;
+
+int _BladesPerSide;
+float _Spacing;
+float _PlaneY;
+float2 _PlaneMin;
+float2 _PlaneMax;
+
+static const float CLUMP_SIZE = 1.5;
+static const float FACE_AWAY = 0.25;
+static const float CLUMP_INFLUENCE = 0.65;
+static const float JITTER = 0.7;
+
+float2 hash22(float2 p)
+{
+    p = float2(dot(p, float2(127.1, 311.7)), dot(p, float2(269.5, 183.3)));
+    return frac(sin(p) * 43758.5453);
+}
+
+float4 voronoi(float2 p, float cellSize)
+{
+    float2 g = p / cellSize;
+    float2 cell = floor(g);
+    float2 f = frac(g);
+
+    float best = 8.0;
+    float2 bestPoint = float2(0, 0);
+    float bestId = 0;
+
+    for (int y = -1; y <= 1; y++)
+    {
+        for (int x = -1; x <= 1; x++)
+        {
+            float2 neighbor = float2(x, y);
+            float2 pt = neighbor + hash22(cell + neighbor);
+            float d = distance(pt, f);
+
+            if (d < best)
+            {
+                best = d;
+                bestPoint = (cell + pt) * cellSize;
+                bestId = hash22(cell + neighbor + 37.0).x;
+            }
+        }
+    }
+
+    return float4(bestPoint, best * cellSize, bestId);
+}
+
+[numthreads(8, 8, 1)]
+void CSMain(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= (uint)_BladesPerSide || id.y >= (uint)_BladesPerSide)
+    {
+        return;
+    }
+
+    ChunkData chunk = _Chunks[id.z];
+
+    uint bladesPerChunk = (uint)(_BladesPerSide * _BladesPerSide);
+    uint index = id.z * bladesPerChunk + id.y * (uint)_BladesPerSide + id.x;
+
+    float2 bladeHash = hash22(float2(index, 17.0));
+    float2 local = (float2(id.xy) + 0.5 + (bladeHash - 0.5) * JITTER) * _Spacing;
+
+    Blade b;
+    b.position = float3(0, 0, 0);
+    b.height = 0;
+    b.facing = float2(0, -1);
+
+    if (local.x >= 0 && local.y >= 0 && local.x < chunk.size.x && local.y < chunk.size.y)
+    {
+        float2 xz = chunk.origin + local;
+
+        float4 v = voronoi(xz, CLUMP_SIZE);
+        float2 clumpPoint = v.xy;
+        float distToClump = v.z;
+        float clumpId = v.w;
+        float edge01 = saturate(distToClump / (CLUMP_SIZE * 0.5));
+
+        float influence = 1.0 - smoothstep(0.0, 1.0, edge01);
+
+        float2 variation = hash22(float2(index, 83.0));
+
+        float height = lerp(0.90, 1.06, variation.x);
+        height += influence * lerp(0.0, 0.12, clumpId);
+
+        float clumpAngle = hash22(float2(clumpId, 91.0)).x * 6.28318;
+        float2 clumpDir = float2(cos(clumpAngle), sin(clumpAngle));
+
+        float2 away = xz - clumpPoint;
+        float awayLen = length(away);
+        away = awayLen > 0.0001 ? away / awayLen : clumpDir;
+
+        float bladeAngle = variation.y * 6.28318;
+        float2 bladeDir = float2(cos(bladeAngle), sin(bladeAngle));
+
+        float2 clumpFacing = lerp(clumpDir, away, FACE_AWAY);
+        float2 facing = normalize(bladeDir + clumpFacing * (CLUMP_INFLUENCE * influence));
+
+        xz = clamp(xz, _PlaneMin, _PlaneMax);
+
+        b.position = float3(xz.x, _PlaneY, xz.y);
+        b.height = height;
+        b.facing = facing;
+    }
+
+    _Blades[index] = b;
+}
